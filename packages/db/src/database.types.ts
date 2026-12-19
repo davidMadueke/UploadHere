@@ -17,6 +17,7 @@ export type Database = {
       gigs: {
         Row: {
           created_at: string
+          gig_date: string
           host_token: string
           host_token_hash: string
           id: string
@@ -25,6 +26,7 @@ export type Database = {
         }
         Insert: {
           created_at?: string
+          gig_date: string
           host_token: string
           host_token_hash: string
           id?: string
@@ -33,6 +35,7 @@ export type Database = {
         }
         Update: {
           created_at?: string
+          gig_date?: string
           host_token?: string
           host_token_hash?: string
           id?: string
@@ -43,27 +46,36 @@ export type Database = {
       }
       performers: {
         Row: {
+          content_expired_at: string | null
           created_at: string
           gig_id: string
           id: string
+          keep_days: number | null
+          keep_hours: number | null
           link_token: string
           name: string
           position: number
           updated_at: string
         }
         Insert: {
+          content_expired_at?: string | null
           created_at?: string
           gig_id: string
           id?: string
+          keep_days?: number | null
+          keep_hours?: number | null
           link_token: string
           name: string
           position: number
           updated_at?: string
         }
         Update: {
+          content_expired_at?: string | null
           created_at?: string
           gig_id?: string
           id?: string
+          keep_days?: number | null
+          keep_hours?: number | null
           link_token?: string
           name?: string
           position?: number

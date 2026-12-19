@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
-import { linkTokenSchema, nameSchema } from "@/lib/validation";
+import { gigDateSchema, linkTokenSchema, nameSchema } from "@/lib/validation";
 import * as store from "@/server/store";
 
 // Every call is POST so link tokens travel in the body, not in server-function URLs.
@@ -9,8 +9,8 @@ import * as store from "@/server/store";
 export const listGigs = createServerFn({ method: "GET" }).handler(() => store.listGigs());
 
 export const createGig = createServerFn({ method: "POST" })
-  .validator(z.object({ name: nameSchema }))
-  .handler(({ data }) => store.createGig(data.name));
+  .validator(z.object({ name: nameSchema, gigDate: gigDateSchema }))
+  .handler(({ data }) => store.createGig(data.name, data.gigDate));
 
 export const getHostGig = createServerFn({ method: "POST" })
   .validator(z.object({ token: linkTokenSchema }))
@@ -19,6 +19,10 @@ export const getHostGig = createServerFn({ method: "POST" })
 export const renameGig = createServerFn({ method: "POST" })
   .validator(z.object({ token: linkTokenSchema, name: nameSchema }))
   .handler(({ data }) => store.renameGig(data.token, data.name));
+
+export const setGigDate = createServerFn({ method: "POST" })
+  .validator(z.object({ token: linkTokenSchema, gigDate: gigDateSchema }))
+  .handler(({ data }) => store.setGigDate(data.token, data.gigDate));
 
 export const addPerformer = createServerFn({ method: "POST" })
   .validator(z.object({ token: linkTokenSchema, name: nameSchema }))

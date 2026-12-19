@@ -10,6 +10,7 @@ import {
   formatFileSize,
 } from "@/lib/audio-file";
 import type { GigListItem, HostGig, PerformerPage, PreparedUpload, TrackView } from "@/lib/gig-types";
+import { expiresAt, isContentExpired } from "@/lib/retention";
 import { sameName } from "@/lib/validation";
 
 import { hashLinkToken, newLinkToken } from "./link-token";
@@ -26,6 +27,9 @@ const PERFORMER_LINK_UNKNOWN =
   "This Performer link doesn't work. It may be mistyped, or the Host removed this Performer.";
 const PERFORMER_GONE = "That Performer is no longer on this Gig.";
 const TRACK_GONE = "That Track is no longer there.";
+const PERFORMER_EXPIRED =
+  "This page has expired. Contact the Host to receive another link.";
+const KEEP_FOR_PAST = "That Keep for would already have ended. Choose a longer time.";
 
 type DbError = { message: string; code?: unknown };
 
@@ -119,7 +123,7 @@ function gigTokenMatch(hostToken: string) {
 async function findGig(hostToken: string) {
   const { data, error } = await db()
     .from("gigs")
-    .select("id, name")
+    .select("id, name, gig_date")
     .or(gigTokenMatch(hostToken))
     .maybeSingle();
   if (error) failed(error);
@@ -132,11 +136,16 @@ async function requireGig(hostToken: string) {
   return gig;
 }
 
-export async function createGig(name: string) {
+export async function createGig(name: string, gigDate: string) {
   const hostToken = newLinkToken();
   const { error } = await db()
     .from("gigs")
-    .insert({ name, host_token: hostToken, host_token_hash: hashLinkToken(hostToken) });
+    .insert({
+      name,
+      gig_date: gigDate,
+      host_token: hostToken,
+      host_token_hash: hashLinkToken(hostToken),
+    });
   if (error) failed(error);
   return { hostToken };
 }
@@ -145,7 +154,7 @@ export async function createGig(name: string) {
 export async function listGigs(): Promise<GigListItem[]> {
   const { data, error } = await db()
     .from("gigs")
-    .select("id, name, created_at, host_token, performers(id)")
+    .select("id, name, gig_date, created_at, host_token, performers(id)")
     .order("created_at", { ascending: false });
   if (error) failed(error);
 
@@ -153,39 +162,107 @@ export async function listGigs(): Promise<GigListItem[]> {
     id: gig.id,
     name: gig.name,
     hostToken: gig.host_token,
+    gigDate: gig.gig_date,
     createdAt: gig.created_at,
     performerCount: gig.performers.length,
   }));
 }
 
+/** Drop Tracks whose Keep for has ended. The Performer row stays. */
+async function purgeExpiredContent(gigId: string, gigDate: string) {
+  const { data: performers, error } = await db()
+    .from("performers")
+    .select("id, keep_days, keep_hours, content_expired_at")
+    .eq("gig_id", gigId)
+    .is("content_expired_at", null);
+  if (error) failed(error);
+
+  const now = new Date();
+  for (const performer of performers) {
+    if (
+      !isContentExpired(
+        gigDate,
+        performer.keep_days,
+        performer.keep_hours,
+        performer.content_expired_at,
+        now,
+      )
+    ) {
+      continue;
+    }
+
+    const { data: tracks, error: tracksError } = await db()
+      .from("tracks")
+      .select("storage_path")
+      .eq("performer_id", performer.id);
+    if (tracksError) failed(tracksError);
+
+    const { error: deleteError } = await db().from("tracks").delete().eq("performer_id", performer.id);
+    if (deleteError) failed(deleteError);
+    await removeObjects(tracks.map((track) => track.storage_path));
+
+    const { error: markError } = await db()
+      .from("performers")
+      .update({ content_expired_at: now.toISOString() })
+      .eq("id", performer.id)
+      .is("content_expired_at", null);
+    if (markError) failed(markError);
+  }
+}
+
 export async function getHostGig(hostToken: string): Promise<HostGig | null> {
+  const gig = await findGig(hostToken);
+  if (!gig) return null;
+  await purgeExpiredContent(gig.id, gig.gig_date);
+
   const { data, error } = await db()
     .from("gigs")
     .select(
-      `id, name, performers(id, name, position, link_token, tracks(${TRACK_COLUMNS}))`,
+      `id, name, gig_date, performers(id, name, position, link_token, keep_days, keep_hours, content_expired_at, tracks(${TRACK_COLUMNS}))`,
     )
-    .or(gigTokenMatch(hostToken))
+    .eq("id", gig.id)
     .maybeSingle();
   if (error) failed(error);
   if (!data) return null;
 
+  const now = new Date();
   return {
     id: data.id,
     name: data.name,
+    gigDate: data.gig_date,
     performers: [...data.performers]
       .sort((a, b) => a.position - b.position)
-      .map((performer) => ({
-        id: performer.id,
-        name: performer.name,
-        linkToken: performer.link_token,
-        tracks: toTrackViews(performer.tracks),
-      })),
+      .map((performer) => {
+        const expired = isContentExpired(
+          data.gig_date,
+          performer.keep_days,
+          performer.keep_hours,
+          performer.content_expired_at,
+          now,
+        );
+        return {
+          id: performer.id,
+          name: performer.name,
+          linkToken: performer.link_token,
+          keepDays: performer.keep_days,
+          keepHours: performer.keep_hours,
+          contentExpiredAt: performer.content_expired_at,
+          expired,
+          tracks: expired ? [] : toTrackViews(performer.tracks),
+        };
+      }),
   };
 }
 
 export async function renameGig(hostToken: string, name: string) {
   const gig = await requireGig(hostToken);
   const { error } = await db().from("gigs").update({ name }).eq("id", gig.id);
+  if (error) failed(error);
+}
+
+export async function setGigDate(hostToken: string, gigDate: string) {
+  const gig = await requireGig(hostToken);
+  const { error } = await db().from("gigs").update({ gig_date: gigDate }).eq("id", gig.id);
   if (error) failed(error);
 }
 
@@ -266,6 +343,7 @@ export async function setRunningOrder(hostToken: string, performerIds: string[])
 
 export async function hostTrackUrl(hostToken: string, trackId: string, download: boolean) {
   const gig = await requireGig(hostToken);
+  await purgeExpiredContent(gig.id, gig.gig_date);
   const { data, error } = await db()
     .from("tracks")
     .select("storage_path, filename, source, performers!inner(gig_id)")
@@ -282,30 +360,98 @@ export async function hostTrackUrl(hostToken: string, trackId: string, download:
 async function requirePerformer(linkToken: string) {
   const { data, error } = await db()
     .from("performers")
-    .select("id, name, gig_id, gigs(name)")
+    .select("id, name, gig_id, keep_days, keep_hours, content_expired_at, gigs(name, gig_date)")
     .eq("link_token", linkToken)
     .maybeSingle();
   if (error) failed(error);
   if (!data) throw new Error(PERFORMER_LINK_UNKNOWN);
-  return data;
+
+  await purgeExpiredContent(data.gig_id, data.gigs.gig_date);
+
+  const { data: fresh, error: freshError } = await db()
+    .from("performers")
+    .select("id, name, gig_id, keep_days, keep_hours, content_expired_at, gigs(name, gig_date)")
+    .eq("id", data.id)
+    .maybeSingle();
+  if (freshError) failed(freshError);
+  if (!fresh) throw new Error(PERFORMER_LINK_UNKNOWN);
+  if (
+    isContentExpired(
+      fresh.gigs.gig_date,
+      fresh.keep_days,
+      fresh.keep_hours,
+      fresh.content_expired_at,
+    )
+  ) {
+    throw new Error(PERFORMER_EXPIRED);
+  }
+  return fresh;
 }
 
 type Performer = Awaited<ReturnType<typeof requirePerformer>>;
 
 export async function getPerformerPage(linkToken: string): Promise<PerformerPage | null> {
+  const { data: found, error: foundError } = await db()
+    .from("performers")
+    .select("id, gig_id, gigs(gig_date)")
+    .eq("link_token", linkToken)
+    .maybeSingle();
+  if (foundError) failed(foundError);
+  if (!found) return null;
+
+  await purgeExpiredContent(found.gig_id, found.gigs.gig_date);
+
   const { data, error } = await db()
     .from("performers")
-    .select(`name, gigs(name), tracks(${TRACK_COLUMNS})`)
+    .select(
+      `name, keep_days, keep_hours, content_expired_at, gigs(name, gig_date), tracks(${TRACK_COLUMNS})`,
+    )
     .eq("link_token", linkToken)
     .maybeSingle();
   if (error) failed(error);
   if (!data) return null;
 
+  const expired = isContentExpired(
+    data.gigs.gig_date,
+    data.keep_days,
+    data.keep_hours,
+    data.content_expired_at,
+  );
+
   return {
     gigName: data.gigs.name,
+    gigDate: data.gigs.gig_date,
     performerName: data.name,
-    tracks: toTrackViews(data.tracks),
+    keepDays: data.keep_days,
+    keepHours: data.keep_hours,
+    expired,
+    tracks: expired ? [] : toTrackViews(data.tracks),
   };
+}
+
+export async function setKeepFor(
+  linkToken: string,
+  keepDays: number | null,
+  keepHours: number | null,
+) {
+  const performer = await requirePerformer(linkToken);
+  if ((keepDays == null) !== (keepHours == null)) {
+    throw new Error("Set both days and hours, or leave both empty for Infinite.");
+  }
+  if (keepDays != null && keepHours != null) {
+    if (keepDays === 0 && keepHours === 0) {
+      throw new Error("Keep for needs at least 1 hour, or leave it empty for Infinite.");
+    }
+    if (expiresAt(performer.gigs.gig_date, keepDays, keepHours).getTime() <= Date.now()) {
+      throw new Error(KEEP_FOR_PAST);
+    }
+  }
+
+  const { error } = await db()
+    .from("performers")
+    .update({ keep_days: keepDays, keep_hours: keepHours })
+    .eq("id", performer.id);
+  if (error) failed(error);
 }
 
 async function ensureTrackNameFree(performerId: string, name: string, exceptTrackId?: string) {

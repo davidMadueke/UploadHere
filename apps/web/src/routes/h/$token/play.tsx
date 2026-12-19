@@ -17,8 +17,11 @@ import { NowPlayingPlayer, nowPlayingOffset } from "@/components/now-playing-pla
 import { TrackRow } from "@/components/track-row";
 import { getHostTrackUrl } from "@/functions/host";
 import { useTrackAudio } from "@/hooks/use-track-audio";
+import type { HostPerformer } from "@/lib/gig-types";
 import { hostGigQuery } from "@/lib/queries";
+import { formatGigDate } from "@/lib/retention";
 import { isLinkToken } from "@/lib/validation";
+import { useEffect } from "react";
 
 export const Route = createFileRoute("/h/$token/play")({
   validateSearch: (search: Record<string, unknown>): { performer?: string } => ({
@@ -42,18 +45,28 @@ function PlayPage() {
     getHostTrackUrl({ data: { token, trackId, download } }),
   );
 
-  if (!gig) return <LinkNotFound kind="Host" />;
-
-  const performers = gig.performers;
-  const currentIndex = Math.max(
-    0,
-    performers.findIndex((performer) => performer.id === performerId),
-  );
+  const performers = gig?.performers ?? [];
+  const requestedIndex = performers.findIndex((performer) => performer.id === performerId);
+  const firstPlayable = performers.findIndex((performer) => !performer.expired);
+  const currentIndex =
+    requestedIndex >= 0 ? requestedIndex : firstPlayable >= 0 ? firstPlayable : 0;
   const current = performers[currentIndex];
+  const previousIndex = previousPlayableIndex(performers, currentIndex);
+  const nextIndex = nextPlayableIndex(performers, currentIndex);
+
+  useEffect(() => {
+    if (current?.expired && audio.nowPlaying) audio.stop();
+  }, [audio.nowPlaying, audio.stop, current?.expired]);
+
+  if (!gig) return <LinkNotFound kind="Host" />;
 
   function moveTo(index: number) {
     const target = performers[index];
     if (target) navigate({ search: { performer: target.id }, replace: true });
+  }
+
+  function skipTo(index: number | null) {
+    if (index != null) moveTo(index);
   }
 
   return (
@@ -67,6 +80,7 @@ function PlayPage() {
         <div className="min-w-0">
           <p className="text-xs tracking-wide text-muted-foreground uppercase">Playing</p>
           <h1 className="font-heading text-2xl font-semibold break-words">{gig.name}</h1>
+          <p className="text-sm text-muted-foreground">{formatGigDate(gig.gigDate)}</p>
         </div>
         <Button
           variant="outline"
@@ -103,6 +117,7 @@ function PlayPage() {
                       index === currentIndex
                         ? "bg-primary text-primary-foreground"
                         : "hover:bg-muted",
+                      performer.expired && "opacity-50",
                     )}
                   >
                     <span className="w-5 shrink-0 text-right tabular-nums opacity-70">
@@ -110,7 +125,7 @@ function PlayPage() {
                     </span>
                     <span className="min-w-0 flex-1 truncate">{performer.name}</span>
                     <span className="shrink-0 text-xs tabular-nums opacity-70">
-                      {performer.tracks.length}
+                      {performer.expired ? "Expired" : performer.tracks.length}
                     </span>
                   </button>
                 </li>
@@ -118,7 +133,7 @@ function PlayPage() {
             </ol>
           </nav>
 
-          <section className="min-w-0 space-y-4">
+          <section className={cn("min-w-0 space-y-4", current.expired && "opacity-50")}>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <p className="text-xs text-muted-foreground">
@@ -131,8 +146,8 @@ function PlayPage() {
                   variant="outline"
                   size="sm"
                   className="w-full sm:w-auto"
-                  disabled={currentIndex === 0}
-                  onClick={() => moveTo(currentIndex - 1)}
+                  disabled={previousIndex == null}
+                  onClick={() => skipTo(previousIndex)}
                 >
                   <ChevronLeftIcon data-icon="inline-start" />
                   Previous
@@ -141,8 +156,8 @@ function PlayPage() {
                   variant="outline"
                   size="sm"
                   className="w-full sm:w-auto"
-                  disabled={currentIndex === performers.length - 1}
-                  onClick={() => moveTo(currentIndex + 1)}
+                  disabled={nextIndex == null}
+                  onClick={() => skipTo(nextIndex)}
                 >
                   Next
                   <ChevronRightIcon data-icon="inline-end" />
@@ -150,7 +165,16 @@ function PlayPage() {
               </div>
             </div>
 
-            {current.tracks.length === 0 ? (
+            {current.expired ? (
+              <Empty className="border">
+                <EmptyHeader>
+                  <EmptyTitle>{current.name} has expired</EmptyTitle>
+                  <EmptyDescription>
+                    The expiry date for this Performer's content has been exceeded.
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : current.tracks.length === 0 ? (
               <Empty className="border">
                 <EmptyHeader>
                   <EmptyTitle>{current.name} has no Tracks</EmptyTitle>
@@ -209,12 +233,26 @@ function PlayPage() {
       )}
 
       <NowPlayingPlayer
-        nowPlaying={audio.nowPlaying}
-        tracks={current?.tracks ?? []}
+        nowPlaying={current?.expired ? null : audio.nowPlaying}
+        tracks={current?.expired ? [] : (current?.tracks ?? [])}
         onPlay={(track) => audio.play(track, current?.name)}
         onClose={audio.stop}
         switching={audio.loadingTrackId !== null}
       />
     </main>
   );
+}
+
+function previousPlayableIndex(performers: HostPerformer[], from: number): number | null {
+  for (let index = from - 1; index >= 0; index -= 1) {
+    if (!performers[index]?.expired) return index;
+  }
+  return null;
+}
+
+function nextPlayableIndex(performers: HostPerformer[], from: number): number | null {
+  for (let index = from + 1; index < performers.length; index += 1) {
+    if (!performers[index]?.expired) return index;
+  }
+  return null;
 }

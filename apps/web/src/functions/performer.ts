@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
-import { linkTokenSchema, nameSchema } from "@/lib/validation";
+import { keepDaysSchema, keepHoursSchema, linkTokenSchema, nameSchema } from "@/lib/validation";
 import * as store from "@/server/store";
 
 const filename = z.string().trim().min(1).max(255);
@@ -11,6 +11,16 @@ const storagePath = z.string().min(1).max(200);
 export const getPerformerPage = createServerFn({ method: "POST" })
   .validator(z.object({ token: linkTokenSchema }))
   .handler(({ data }) => store.getPerformerPage(data.token));
+
+export const setKeepFor = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      token: linkTokenSchema,
+      keepDays: keepDaysSchema.nullable(),
+      keepHours: keepHoursSchema.nullable(),
+    }),
+  )
+  .handler(({ data }) => store.setKeepFor(data.token, data.keepDays, data.keepHours));
 
 export const prepareNewTrack = createServerFn({ method: "POST" })
   .validator(z.object({ token: linkTokenSchema, name: nameSchema, filename, sizeBytes }))

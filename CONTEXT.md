@@ -30,6 +30,18 @@ _Avoid_: Setlist, Show, Event
 The required name of a Gig, shown to each Performer. Only the Host can change it.
 _Avoid_: Performer name, Track name
 
+**Gig date**:
+The calendar day a Gig is for. Every Gig has one, and a Performer's Keep for is counted from that day.
+_Avoid_: Created date, expiry date
+
+**Keep for**:
+How long a Performer's Tracks stay after the Gig date, in days and hours. A Performer sets it on their own page. If they leave it unset, the Tracks stay with no end.
+_Avoid_: TTL, retention policy, timeout
+
+**Expired**:
+A Performer whose Keep for has passed. Their Tracks are gone, their place on the Gig stays, and their Performer link opens a page that says the page has expired.
+_Avoid_: Deleted, removed, archived
+
 **Performer name**:
 The required name of a Performer, unique on that Gig. Only the Host can set or change it.
 _Avoid_: Track name, Guest name

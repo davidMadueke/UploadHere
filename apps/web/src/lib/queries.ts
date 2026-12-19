@@ -23,4 +23,5 @@ export const performerPageQuery = (token: string) =>
   queryOptions({
     queryKey: ["performer-page", token],
     queryFn: () => getPerformerPage({ data: { token } }),
+    refetchInterval: HOST_REFRESH_MS,
   });

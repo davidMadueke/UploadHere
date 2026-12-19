@@ -16,6 +16,7 @@ import { toast } from "sonner";
 
 import { createGig } from "@/functions/host";
 import { gigListQuery } from "@/lib/queries";
+import { formatGigDate, todayGigDate } from "@/lib/retention";
 import { NAME_MAX_LENGTH } from "@/lib/validation";
 
 export const Route = createFileRoute("/")({
@@ -50,7 +51,7 @@ function HomePage() {
                   <span className="min-w-0">
                     <span className="block truncate font-medium">{gig.name}</span>
                     <span className="block text-xs text-muted-foreground">
-                      {formatGigWhen(gig.createdAt)}
+                      {formatGigDate(gig.gigDate)}
                     </span>
                   </span>
                   <span className="shrink-0 text-sm text-muted-foreground">
@@ -72,10 +73,11 @@ function CreateGigCard() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
+  const [gigDate, setGigDate] = useState(todayGigDate);
   const trimmed = name.trim();
 
   const create = useMutation({
-    mutationFn: (gigName: string) => createGig({ data: { name: gigName } }),
+    mutationFn: (input: { name: string; gigDate: string }) => createGig({ data: input }),
     onSuccess: async ({ hostToken }) => {
       await queryClient.invalidateQueries({ queryKey: gigListQuery().queryKey });
       await navigate({ to: "/h/$token", params: { token: hostToken }, search: { created: true } });
@@ -88,8 +90,8 @@ function CreateGigCard() {
       <CardHeader>
         <CardTitle className="text-xl">Create a Gig</CardTitle>
         <CardDescription>
-          Name the Gig. You get a Host link for adding Performers and playing their Tracks.
-          Every Gig is listed below.
+          Name the Gig and set its date. You get a Host link for adding Performers and playing
+          their Tracks. Every Gig is listed below.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -97,7 +99,7 @@ function CreateGigCard() {
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (trimmed) create.mutate(trimmed);
+            if (trimmed && gigDate) create.mutate({ name: trimmed, gigDate });
           }}
         >
           <div className="space-y-2">
@@ -111,17 +113,21 @@ function CreateGigCard() {
               onChange={(event) => setName(event.target.value)}
             />
           </div>
-          <Button type="submit" className="w-full" disabled={!trimmed || create.isPending}>
+          <div className="space-y-2">
+            <Label htmlFor="gig-date">Gig date</Label>
+            <Input
+              id="gig-date"
+              type="date"
+              value={gigDate}
+              required
+              onChange={(event) => setGigDate(event.target.value)}
+            />
+          </div>
+          <Button type="submit" className="w-full" disabled={!trimmed || !gigDate || create.isPending}>
             {create.isPending ? "Creating…" : "Create Gig"}
           </Button>
         </form>
       </CardContent>
     </Card>
   );
-}
-
-function formatGigWhen(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }

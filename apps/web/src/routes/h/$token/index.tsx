@@ -11,6 +11,13 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@uploadhere/ui
 import { Input } from "@uploadhere/ui/components/input";
 import { Label } from "@uploadhere/ui/components/label";
 import { Separator } from "@uploadhere/ui/components/separator";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@uploadhere/ui/components/tooltip";
+import { cn } from "@uploadhere/ui/lib/utils";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, createFileRoute, notFound } from "@tanstack/react-router";
 import {
@@ -36,12 +43,14 @@ import {
   removePerformer,
   renameGig,
   renamePerformer,
+  setGigDate,
   setRunningOrder,
 } from "@/functions/host";
 import { useLinkMutation } from "@/hooks/use-link-mutation";
 import { useTrackAudio } from "@/hooks/use-track-audio";
 import type { HostGig, HostPerformer } from "@/lib/gig-types";
 import { hostGigQuery } from "@/lib/queries";
+import { formatGigDate, formatRemainingAccess } from "@/lib/retention";
 import { NAME_MAX_LENGTH, isLinkToken, sameName } from "@/lib/validation";
 
 export const Route = createFileRoute("/h/$token/")({
@@ -85,6 +94,7 @@ function HostPage() {
         <div className="min-w-0">
           <p className="text-xs tracking-wide text-muted-foreground uppercase">Gig</p>
           <h1 className="font-heading text-2xl font-semibold break-words">{gig.name}</h1>
+          <GigDateField token={token} gigDate={gig.gigDate} />
         </div>
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
           <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => setRenaming(true)}>
@@ -118,6 +128,41 @@ function HostPage() {
         onSave={(name) => rename.mutate(name)}
       />
     </main>
+  );
+}
+
+function GigDateField({ token, gigDate }: { token: string; gigDate: string }) {
+  const [value, setValue] = useState(gigDate);
+  const save = useLinkMutation(hostGigQuery(token).queryKey, (nextDate: string) =>
+    setGigDate({ data: { token, gigDate: nextDate } }),
+  );
+
+  useEffect(() => {
+    setValue(gigDate);
+  }, [gigDate]);
+
+  return (
+    <form
+      className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (value && value !== gigDate) save.mutate(value);
+      }}
+    >
+      <div className="space-y-2">
+        <Label htmlFor="host-gig-date">Gig date</Label>
+        <Input
+          id="host-gig-date"
+          type="date"
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+        />
+      </div>
+      <Button type="submit" variant="outline" size="sm" disabled={!value || value === gigDate || save.isPending}>
+        Save date
+      </Button>
+      <p className="text-xs text-muted-foreground sm:pb-2">{formatGigDate(gigDate)}</p>
+    </form>
   );
 }
 
@@ -216,6 +261,7 @@ function RunningOrder({ token, gig }: { token: string; gig: HostGig }) {
   }
 
   return (
+    <TooltipProvider>
     <section className="space-y-3">
       <h2 className="font-heading text-lg font-medium">Running order</h2>
       {gig.performers.length === 0 ? (
@@ -246,6 +292,7 @@ function RunningOrder({ token, gig }: { token: string; gig: HostGig }) {
         </ol>
       )}
     </section>
+    </TooltipProvider>
   );
 }
 
@@ -293,22 +340,29 @@ function PerformerCard({
 
   const performerPath = `/p/${performer.linkToken}`;
   const trackCount = performer.tracks.length;
+  const remaining = formatRemainingAccess(
+    gig.gigDate,
+    performer.keepDays,
+    performer.keepHours,
+    performer.contentExpiredAt,
+  );
+  const expired = performer.expired;
 
-  return (
-    <li>
-      <Card size="sm">
+  const card = (
+      <Card size="sm" className={cn(expired && "opacity-50")}>
         <CardHeader>
-          
           <CardTitle className="flex w-ful items-center gap-3">
             <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-xs tabular-nums">
               {position}
             </span>
             <span className="min-w-0 font-bold break-words">{performer.name}</span>
-            <span className="border-border text-sm text-muted-foreground  ">
-            {trackCount === 0 ? "No Tracks yet" : `${trackCount} Track${trackCount === 1 ? "" : "s"}`}
+            <span className="border-border text-sm text-muted-foreground">
+              {expired
+                ? "Expired"
+                : trackCount === 0
+                  ? "No Tracks yet"
+                  : `${trackCount} Track${trackCount === 1 ? "" : "s"}`}
             </span>
-
-          
           </CardTitle>
           <CardAction className="flex gap-1">
             <Button
@@ -333,6 +387,9 @@ function PerformerCard({
         </CardHeader>
 
         <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            {remaining === "Infinite" ? "Infinite next time for use" : remaining}
+          </p>
           <Separator />
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             <CopyLinkButton
@@ -360,7 +417,9 @@ function PerformerCard({
             </Button>
           </div>
 
-          {trackCount > 0 ? (
+          {expired ? (
+            <p className="text-sm text-muted-foreground">This Performer's content is no longer available.</p>
+          ) : trackCount > 0 ? (
             <ul className="-mx-3 min-w-0">
               {performer.tracks.map((track) => (
                 <TrackRow
@@ -392,6 +451,20 @@ function PerformerCard({
           ) : null}
         </CardContent>
       </Card>
+  );
+
+  return (
+    <li>
+      {expired ? (
+        <Tooltip>
+          <TooltipTrigger render={<div className="w-full" />}>{card}</TooltipTrigger>
+          <TooltipContent>
+            The expiry date for this Performer's content has been exceeded.
+          </TooltipContent>
+        </Tooltip>
+      ) : (
+        card
+      )}
 
       <NameDialog
         open={renaming}

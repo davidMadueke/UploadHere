@@ -3,6 +3,7 @@ export type GigListItem = {
   id: string;
   name: string;
   hostToken: string;
+  gigDate: string;
   createdAt: string;
   performerCount: number;
 };
@@ -20,6 +21,10 @@ export type HostPerformer = {
   id: string;
   name: string;
   linkToken: string;
+  keepDays: number | null;
+  keepHours: number | null;
+  contentExpiredAt: string | null;
+  expired: boolean;
   tracks: TrackView[];
 };
 
@@ -27,13 +32,18 @@ export type HostPerformer = {
 export type HostGig = {
   id: string;
   name: string;
+  gigDate: string;
   performers: HostPerformer[];
 };
 
 /** Everything a Performer link can see: the Gig name and that Performer's own Tracks. */
 export type PerformerPage = {
   gigName: string;
+  gigDate: string;
   performerName: string;
+  keepDays: number | null;
+  keepHours: number | null;
+  expired: boolean;
   tracks: TrackView[];
 };
 
