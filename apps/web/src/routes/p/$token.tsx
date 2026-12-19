@@ -7,6 +7,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@uploadhere/ui/components/card";
+import { Checkbox } from "@uploadhere/ui/components/checkbox";
 import {
   Collapsible,
   CollapsibleContent,
@@ -25,6 +26,12 @@ import { Input } from "@uploadhere/ui/components/input";
 import { Label } from "@uploadhere/ui/components/label";
 import { Spinner } from "@uploadhere/ui/components/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@uploadhere/ui/components/tabs";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@uploadhere/ui/components/tooltip";
 import { cn } from "@uploadhere/ui/lib/utils";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, notFound } from "@tanstack/react-router";
@@ -32,6 +39,7 @@ import {
   ChevronDownIcon,
   DownloadIcon,
   FileAudioIcon,
+  InfinityIcon,
   PencilIcon,
   PlayIcon,
   Trash2Icon,
@@ -67,6 +75,7 @@ import {
   KEEP_HOURS_MAX,
   formatExpiryMoment,
   formatGigDate,
+  hasKeepFor,
 } from "@/lib/retention";
 import { putFile } from "@/lib/upload";
 import { NAME_MAX_LENGTH, isLinkToken, sameName } from "@/lib/validation";
@@ -90,6 +99,7 @@ function PerformerPage() {
   const [renaming, setRenaming] = useState<TrackView | null>(null);
   const [replacing, setReplacing] = useState<TrackView | null>(null);
   const [removing, setRemoving] = useState<TrackView | null>(null);
+  const [keepForOpen, setKeepForOpen] = useState(false);
 
   const queryKey = performerPageQuery(token).queryKey;
   const rename = useLinkMutation(
@@ -130,15 +140,15 @@ function PerformerPage() {
         </p>
       </section>
 
-      {page.expired ? null : (
-        <>
-          <AddTrackCard token={token} tracks={page.tracks} />
-          <KeepForCard token={token} page={page} />
-        </>
-      )}
+      {page.expired ? null : <AddTrackCard token={token} tracks={page.tracks} />}
 
       <section className={cn("space-y-3", /* "px-4 py-2 border-2 border-border" */)}>
-        <h2 className="font-heading text-lg font-medium px-3">Your Tracks</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3">
+          <h2 className="shrink-0 font-heading text-lg font-medium">Your Tracks</h2>
+          {page.expired ? null : (
+            <KeepForButton page={page} onClick={() => setKeepForOpen(true)} />
+          )}
+        </div>
         {page.expired ? (
           <Empty className="border">
             <EmptyHeader>
@@ -204,6 +214,12 @@ function PerformerPage() {
         )}
       </section>
 
+      <KeepForDialog
+        token={token}
+        page={page}
+        open={keepForOpen}
+        onOpenChange={setKeepForOpen}
+      />
       <NameDialog
         open={renaming !== null}
         onOpenChange={(open) => !open && setRenaming(null)}
@@ -242,19 +258,62 @@ function PerformerPage() {
 }
 
 
-function KeepForCard({ token, page }: { token: string; page: PerformerPageData }) {
+function KeepForButton({ page, onClick }: { page: PerformerPageData; onClick: () => void }) {
+  const keepDays = page.keepDays;
+  const keepHours = page.keepHours;
+  const finite = hasKeepFor(keepDays, keepHours) && keepDays != null && keepHours != null;
+
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger render={<Button type="button" size="sm" onClick={onClick} />}>
+          Expiry Date:{" "}
+          {finite ? (
+            formatExpiryMoment(page.gigDate, keepDays, keepHours)
+          ) : (
+            <>
+              <InfinityIcon />
+              <span className="sr-only">Infinite</span>
+            </>
+          )}
+        </TooltipTrigger>
+        <TooltipContent>
+          How long this page, its uploaded files, and its YouTube links stay after the Gig date.
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+
+function KeepForDialog({
+  token,
+  page,
+  open,
+  onOpenChange,
+}: {
+  token: string;
+  page: PerformerPageData;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const infinite = !hasKeepFor(page.keepDays, page.keepHours);
+  const [noExpiration, setNoExpiration] = useState(infinite);
   const [days, setDays] = useState(page.keepDays == null ? "" : String(page.keepDays));
   const [hours, setHours] = useState(page.keepHours == null ? "" : String(page.keepHours));
 
   useEffect(() => {
+    if (!open) return;
+    const nextInfinite = !hasKeepFor(page.keepDays, page.keepHours);
+    setNoExpiration(nextInfinite);
     setDays(page.keepDays == null ? "" : String(page.keepDays));
     setHours(page.keepHours == null ? "" : String(page.keepHours));
-  }, [page.keepDays, page.keepHours]);
+  }, [open, page.keepDays, page.keepHours]);
 
   const save = useLinkMutation(
     performerPageQuery(token).queryKey,
     (input: { keepDays: number | null; keepHours: number | null }) =>
       setKeepFor({ data: { token, ...input } }),
+    () => onOpenChange(false),
   );
 
   const daysBlank = days.trim() === "";
@@ -264,73 +323,102 @@ function KeepForCard({ token, page }: { token: string; page: PerformerPageData }
   const parsedHours = hoursBlank ? 0 : Number(hours);
   const bothSet =
     !bothEmpty && Number.isInteger(parsedDays) && Number.isInteger(parsedHours);
-  const canSave =
-    bothEmpty || (bothSet && (parsedDays > 0 || parsedHours > 0) && parsedHours <= KEEP_HOURS_MAX);
+  const canSave = noExpiration
+    ? true
+    : bothSet && (parsedDays > 0 || parsedHours > 0) && parsedHours <= KEEP_HOURS_MAX;
 
   return (
-    <CollapsibleCard
-      title="Keep for"
-/*       description="How long this page, its uploaded files, and its YouTube links stay after the Gig date. Leave both empty to keep them with no end."
- */    >
-      <form
-        className="space-y-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!canSave) return;
-          save.mutate({
-            keepDays: bothEmpty ? null : parsedDays,
-            keepHours: bothEmpty ? null : parsedHours,
-          });
-        }}
-      >
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-2">
-            <Label htmlFor="keep-days">Days</Label>
-            <Input
-              id="keep-days"
-              type="number"
-              min={0}
-              max={KEEP_DAYS_MAX}
-              inputMode="numeric"
-              value={days}
-              onChange={(event) => setDays(event.target.value)}
-            />
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!canSave) return;
+            save.mutate({
+              keepDays: noExpiration ? null : parsedDays,
+              keepHours: noExpiration ? null : parsedHours,
+            });
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Data Retention</DialogTitle>
+            <DialogDescription>
+              How long this page, its uploaded files, and its YouTube links stay after the Gig
+              date. Leave both empty to keep them with no end.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 px-6 pt-4">
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="no-expiration"
+                checked={noExpiration}
+                onCheckedChange={(checked) => {
+                  const next = checked === true;
+                  setNoExpiration(next);
+                  if (next) {
+                    setDays("");
+                    setHours("");
+                  } else {
+                    setDays(page.keepDays == null ? "" : String(page.keepDays));
+                    setHours(page.keepHours == null ? "" : String(page.keepHours));
+                  }
+                }}
+              />
+              <Label htmlFor="no-expiration">No Expiration Date</Label>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label htmlFor="keep-days">Days</Label>
+                <Input
+                  id="keep-days"
+                  type="number"
+                  min={0}
+                  max={KEEP_DAYS_MAX}
+                  inputMode="numeric"
+                  value={days}
+                  disabled={noExpiration}
+                  onChange={(event) => {
+                    setNoExpiration(false);
+                    setDays(event.target.value);
+                  }}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="keep-hours">Hours</Label>
+                <Input
+                  id="keep-hours"
+                  type="number"
+                  min={0}
+                  max={KEEP_HOURS_MAX}
+                  inputMode="numeric"
+                  value={hours}
+                  disabled={noExpiration}
+                  onChange={(event) => {
+                    setNoExpiration(false);
+                    setHours(event.target.value);
+                  }}
+                />
+              </div>
+            </div>
+            {bothSet && parsedDays != null && parsedHours != null ? (
+              <p className="text-xs text-muted-foreground">
+                Ends {formatExpiryMoment(page.gigDate, parsedDays, parsedHours)}.
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">Infinite next time for use.</p>
+            )}
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="keep-hours">Hours</Label>
-            <Input
-              id="keep-hours"
-              type="number"
-              min={0}
-              max={KEEP_HOURS_MAX}
-              inputMode="numeric"
-              value={hours}
-              onChange={(event) => setHours(event.target.value)}
-            />
-          </div>
-        </div>
-        {bothSet && parsedDays != null && parsedHours != null ? (
-          <p className="text-xs text-muted-foreground">
-            Ends {formatExpiryMoment(page.gigDate, parsedDays, parsedHours)}.
-          </p>
-        ) : (
-          <p className="text-xs text-muted-foreground">Infinite next time for use.</p>
-        )}
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Button type="submit" disabled={!canSave || save.isPending}>
-            Save Keep for
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={save.isPending || (page.keepDays == null && page.keepHours == null)}
-            onClick={() => save.mutate({ keepDays: null, keepHours: null })}
-          >
-            Keep with no end
-          </Button>
-        </div>
-      </form>
-    </CollapsibleCard>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!canSave || save.isPending}>
+              Save
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
