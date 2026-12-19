@@ -1,11 +1,17 @@
 import { Button } from "@uploadhere/ui/components/button";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
 } from "@uploadhere/ui/components/card";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@uploadhere/ui/components/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -22,8 +28,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@uploadhere/ui/compone
 import { cn } from "@uploadhere/ui/lib/utils";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, notFound } from "@tanstack/react-router";
-import { DownloadIcon, FileAudioIcon, PencilIcon, PlayIcon, Trash2Icon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import {
+  ChevronDownIcon,
+  DownloadIcon,
+  FileAudioIcon,
+  PencilIcon,
+  PlayIcon,
+  Trash2Icon,
+} from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { AudioUploadField } from "@/components/audio-upload-field";
@@ -57,7 +70,6 @@ import {
 } from "@/lib/retention";
 import { putFile } from "@/lib/upload";
 import { NAME_MAX_LENGTH, isLinkToken, sameName } from "@/lib/validation";
-import { useEffect } from "react";
 
 export const Route = createFileRoute("/p/$token")({
   loader: async ({ context, params }) => {
@@ -98,7 +110,7 @@ function PerformerPage() {
 
   return (
     <>
-    <ExpiredPageDialog open={page.expired} />
+    
     <main
       className={cn(
         "mx-auto w-full min-w-0 max-w-2xl space-y-6 px-4 py-8",
@@ -106,11 +118,13 @@ function PerformerPage() {
         page.expired && "opacity-50",
       )}
     >
-      <section className="space-y-1">
-        <p className="text-xs tracking-wide text-muted-foreground uppercase">{page.gigName}</p>
-        <h1 className="font-heading text-2xl font-semibold break-words">{page.performerName}</h1>
-        <p className="text-sm text-muted-foreground">{formatGigDate(page.gigDate)}</p>
-        <p className="text-sm text-muted-foreground">
+      <section className="space-y-1 ">
+        <div className="flex w-full">
+          <p className="flex w-full justify-start text-xs tracking-wide text-muted-foreground uppercase">{page.gigName}</p>
+          <p className="flex w-full justify-end text-sm text-muted-foreground">{formatGigDate(page.gigDate)}</p>
+        </div>
+        <h1 className="pt-2 pb-8 flex w-full justify-center font-heading text-4xl font-semibold break-words">{page.performerName}</h1>
+        <p className="text-sm text-muted-foreground ">
           Add the Tracks you want played. Anyone with this link can change them, so only share
           it with people in your group.
         </p>
@@ -118,29 +132,29 @@ function PerformerPage() {
 
       {page.expired ? null : (
         <>
-      <KeepForCard token={token} page={page} />
-      <AddTrackCard token={token} tracks={page.tracks} />
+          <AddTrackCard token={token} tracks={page.tracks} />
+          <KeepForCard token={token} page={page} />
         </>
       )}
 
-      <section className="space-y-3">
-        <h2 className="font-heading text-lg font-medium">Your Tracks</h2>
+      <section className={cn("space-y-3", /* "px-4 py-2 border-2 border-border" */)}>
+        <h2 className="font-heading text-lg font-medium px-3">Your Tracks</h2>
         {page.expired ? (
           <Empty className="border">
             <EmptyHeader>
-              <EmptyTitle>This page has expired</EmptyTitle>
+              <EmptyTitle className="text-2xl">This page has expired</EmptyTitle>
               <EmptyDescription>Contact the Host to receive another link.</EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : page.tracks.length === 0 ? (
-          <Empty className="border">
+          <Empty className="border px-2">
             <EmptyHeader>
               <EmptyTitle>No Tracks yet</EmptyTitle>
               <EmptyDescription>Tracks you add show up here and on the Host's screen.</EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
-          <ul className="space-y-1">
+          <ul className="space-y-1 border">
             {page.tracks.map((track) => (
               <TrackRow
                 key={track.id}
@@ -227,20 +241,6 @@ function PerformerPage() {
   );
 }
 
-function ExpiredPageDialog({ open }: { open: boolean }) {
-  return (
-    <Dialog open={open}>
-      <DialogContent showCloseButton={false}>
-        <DialogHeader>
-          <DialogTitle>This page has expired</DialogTitle>
-          <DialogDescription>
-            Contact the Host to receive another link.
-          </DialogDescription>
-        </DialogHeader>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
 function KeepForCard({ token, page }: { token: string; page: PerformerPageData }) {
   const [days, setDays] = useState(page.keepDays == null ? "" : String(page.keepDays));
@@ -268,75 +268,69 @@ function KeepForCard({ token, page }: { token: string; page: PerformerPageData }
     bothEmpty || (bothSet && (parsedDays > 0 || parsedHours > 0) && parsedHours <= KEEP_HOURS_MAX);
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Keep for</CardTitle>
-        <CardDescription>
-          How long this page, its uploaded files, and its YouTube links stay after the Gig date.
-          Leave both empty to keep them with no end.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form
-          className="space-y-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!canSave) return;
-            save.mutate({
-              keepDays: bothEmpty ? null : parsedDays,
-              keepHours: bothEmpty ? null : parsedHours,
-            });
-          }}
-        >
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-2">
-              <Label htmlFor="keep-days">Days</Label>
-              <Input
-                id="keep-days"
-                type="number"
-                min={0}
-                max={KEEP_DAYS_MAX}
-                inputMode="numeric"
-                value={days}
-                onChange={(event) => setDays(event.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="keep-hours">Hours</Label>
-              <Input
-                id="keep-hours"
-                type="number"
-                min={0}
-                max={KEEP_HOURS_MAX}
-                inputMode="numeric"
-                value={hours}
-                onChange={(event) => setHours(event.target.value)}
-              />
-            </div>
+    <CollapsibleCard
+      title="Keep for"
+/*       description="How long this page, its uploaded files, and its YouTube links stay after the Gig date. Leave both empty to keep them with no end."
+ */    >
+      <form
+        className="space-y-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!canSave) return;
+          save.mutate({
+            keepDays: bothEmpty ? null : parsedDays,
+            keepHours: bothEmpty ? null : parsedHours,
+          });
+        }}
+      >
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-2">
+            <Label htmlFor="keep-days">Days</Label>
+            <Input
+              id="keep-days"
+              type="number"
+              min={0}
+              max={KEEP_DAYS_MAX}
+              inputMode="numeric"
+              value={days}
+              onChange={(event) => setDays(event.target.value)}
+            />
           </div>
-          {bothSet && parsedDays != null && parsedHours != null ? (
-            <p className="text-xs text-muted-foreground">
-              Ends {formatExpiryMoment(page.gigDate, parsedDays, parsedHours)}.
-            </p>
-          ) : (
-            <p className="text-xs text-muted-foreground">Infinite next time for use.</p>
-          )}
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Button type="submit" disabled={!canSave || save.isPending}>
-              Save Keep for
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={save.isPending || (page.keepDays == null && page.keepHours == null)}
-              onClick={() => save.mutate({ keepDays: null, keepHours: null })}
-            >
-              Keep with no end
-            </Button>
+          <div className="space-y-2">
+            <Label htmlFor="keep-hours">Hours</Label>
+            <Input
+              id="keep-hours"
+              type="number"
+              min={0}
+              max={KEEP_HOURS_MAX}
+              inputMode="numeric"
+              value={hours}
+              onChange={(event) => setHours(event.target.value)}
+            />
           </div>
-        </form>
-      </CardContent>
-    </Card>
+        </div>
+        {bothSet && parsedDays != null && parsedHours != null ? (
+          <p className="text-xs text-muted-foreground">
+            Ends {formatExpiryMoment(page.gigDate, parsedDays, parsedHours)}.
+          </p>
+        ) : (
+          <p className="text-xs text-muted-foreground">Infinite next time for use.</p>
+        )}
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Button type="submit" disabled={!canSave || save.isPending}>
+            Save Keep for
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={save.isPending || (page.keepDays == null && page.keepHours == null)}
+            onClick={() => save.mutate({ keepDays: null, keepHours: null })}
+          >
+            Keep with no end
+          </Button>
+        </div>
+      </form>
+    </CollapsibleCard>
   );
 }
 
@@ -425,82 +419,108 @@ function AddTrackCard({ token, tracks }: { token: string; tracks: TrackView[] })
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Add a Track</CardTitle>
-        <CardDescription>
-          Give it a name the Host will recognise, then upload a file or paste a YouTube link.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form
-          className="space-y-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (mode === "file") void uploadFile();
-            else void addYoutube();
+    <CollapsibleCard
+      title="Add a Track"
+      description="Give it a name the Host will recognise, then upload a file or paste a YouTube link."
+    >
+      <form
+        className="space-y-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (mode === "file") void uploadFile();
+          else void addYoutube();
+        }}
+      >
+        <div className="space-y-2">
+          <Label htmlFor="track-name">Track name</Label>
+          <Input
+            id="track-name"
+            value={name}
+            maxLength={NAME_MAX_LENGTH}
+            placeholder="Opening song backing"
+            disabled={busy}
+            aria-invalid={taken || undefined}
+            onChange={(event) => setName(event.target.value)}
+          />
+          {taken ? (
+            <p className="text-xs text-destructive">You already have a Track with that name.</p>
+          ) : null}
+        </div>
+        <Tabs
+          value={mode}
+          onValueChange={(value) => {
+            if (value === "file" || value === "youtube") setMode(value);
           }}
         >
-          <div className="space-y-2">
-            <Label htmlFor="track-name">Track name</Label>
-            <Input
-              id="track-name"
-              value={name}
-              maxLength={NAME_MAX_LENGTH}
-              placeholder="Opening song backing"
+          <TabsList className="w-full">
+            <TabsTrigger value="file" disabled={busy} className="flex-1">
+              Upload a file
+            </TabsTrigger>
+            <TabsTrigger value="youtube" disabled={busy} className="flex-1">
+              YouTube link
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="file" className="pt-4">
+            <AudioUploadField
+              inputId="track-file"
+              file={file}
+              onFileChange={setFile}
               disabled={busy}
-              aria-invalid={taken || undefined}
-              onChange={(event) => setName(event.target.value)}
             />
-            {taken ? (
-              <p className="text-xs text-destructive">You already have a Track with that name.</p>
-            ) : null}
-          </div>
-          <Tabs
-            value={mode}
-            onValueChange={(value) => {
-              if (value === "file" || value === "youtube") setMode(value);
-            }}
-          >
-            <TabsList className="w-full">
-              <TabsTrigger value="file" disabled={busy} className="flex-1">
-                Upload a file
-              </TabsTrigger>
-              <TabsTrigger value="youtube" disabled={busy} className="flex-1">
-                YouTube link
-              </TabsTrigger>
-            </TabsList>
-            <TabsContent value="file" className="pt-4">
-              <AudioUploadField
-                inputId="track-file"
-                file={file}
-                onFileChange={setFile}
-                disabled={busy}
-              />
-            </TabsContent>
-            <TabsContent value="youtube" className="pt-4">
-              <YoutubeLinkField
-                token={token}
-                value={youtubeUrl}
-                onChange={setYoutubeUrl}
-                onVideoId={setYoutubeVideoId}
-                disabled={busy}
-              />
-            </TabsContent>
-          </Tabs>
-          {uploading ? <UploadProgress fraction={progress} /> : null}
-          <Button type="submit" className="w-full" disabled={!canSubmit}>
-            {mode === "file"
-              ? uploading
-                ? "Uploading…"
-                : "Upload Track"
-              : savingYoutube
-                ? "Adding…"
-                : "Add Track"}
-          </Button>
-        </form>
-      </CardContent>
-    </Card>
+          </TabsContent>
+          <TabsContent value="youtube" className="pt-4">
+            <YoutubeLinkField
+              token={token}
+              value={youtubeUrl}
+              onChange={setYoutubeUrl}
+              onVideoId={setYoutubeVideoId}
+              disabled={busy}
+            />
+          </TabsContent>
+        </Tabs>
+        {uploading ? <UploadProgress fraction={progress} /> : null}
+        <Button type="submit" className="w-full" disabled={!canSubmit}>
+          {mode === "file"
+            ? uploading
+              ? "Uploading…"
+              : "Upload Track"
+            : savingYoutube
+              ? "Adding…"
+              : "Add Track"}
+        </Button>
+      </form>
+    </CollapsibleCard>
+  );
+}
+
+function CollapsibleCard({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Collapsible>
+      <Card className="gap-0 py-0">
+        <CollapsibleTrigger className="group/drawer w-full cursor-pointer rounded-4xl text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30">
+          <CardHeader className="py-(--card-spacing)">
+            <CardTitle>{title}</CardTitle>
+            <CardDescription>{description}</CardDescription>
+            <CardAction>
+              <span className="mt-1 inline-flex text-muted-foreground transition-transform duration-150 group-data-panel-open/drawer:rotate-180">
+                <ChevronDownIcon className="size-4" />
+              </span>
+            </CardAction>
+          </CardHeader>
+        </CollapsibleTrigger>
+        <CollapsibleContent keepMounted>
+          <CardContent className="pb-(--card-spacing)">{children}</CardContent>
+        </CollapsibleContent>
+      </Card>
+    </Collapsible>
   );
 }
 
